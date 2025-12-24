@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>星河圣诞 - 盛装版</title>
+    <style>
+        body { 
+            margin: 0; overflow: hidden; background-color: #000; 
+            font-family: 'Times New Roman', serif;
+        }
+        #canvas-container { width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; z-index: 1; }
+
+        /* 摄像头小窗 (如果加载失败会自动隐藏) */
+        .input_video {
+            position: absolute; bottom: 10px; right: 10px;
+            width: 160px; height: 120px;
+            border-radius: 8px; z-index: 10;
+            transform: scaleX(-1); opacity: 0.6;
+            border: 1px solid #fff;
+            display: none; /* 默认隐藏，加载成功才显示 */
+        }
+
+        #ui {
+            position: absolute; bottom: 20px; left: 20px; color: #fff; z-index: 10;
+            text-shadow: 0 0 5px #000; pointer-events: none;
+        }
+        h1 { margin: 0; font-size: 2rem; color: #d4af37; }
+        
+        #loading {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #fff; background: rgba(0,0,0,0.8); padding: 20px; border-radius: 10px;
+            text-align: center; border: 1px solid #d4af37; transition: opacity 0.5s;
+            pointer-events: none; z-index: 100;
+        }
+    </style>
+    <!-- 国内高速源 -->
+    <script src="https://cdn.staticfile.org/three.js/r128/three.min.js"></script>
+    <script src="https://npm.elemecdn.com/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://npm.elemecdn.com/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://npm.elemecdn.com/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+
+    <div id="loading">
+        正在尝试连接摄像头...<br>
+        <span style="font-size:12px; color:#aaa">如果加载失败，将自动切换为鼠标/触屏模式</span>
+    </div>
+
+    <div id="ui">
+        <h1>Merry Christmas</h1>
+        <p id="status">✨ 移动鼠标 或 使用手势 抓取礼物 ✨</p>
+    </div>
+
+    <video class="input_video" playsinline></video>
+    <div id="canvas-container"></div>
+
+<script>
+    // --- 1. 资源生成器 (用代码画贴图，无需加载图片) ---
+    function drawTexture(type, color) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 64; canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        const cx = 32, cy = 32;
+
+        if (type === 'star') { // 五角星
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            for (let i = 0; i < 5; i++) {
+                ctx.lineTo(Math.cos((18 + i * 72) * 0.01745) * 30 + cx, -Math.sin((18 + i * 72) * 0.01745) * 30 + cy);
+                ctx.lineTo(Math.cos((54 + i * 72) * 0.01745) * 12 + cx, -Math.sin((54 + i * 72) * 0.01745) * 12 + cy);
+            }
+            ctx.closePath();
+            ctx.fill();
+            // 发光
+            ctx.shadowColor = color; ctx.shadowBlur = 20; ctx.fill();
+        } 
+        else if (type === 'circle') { // 苹果/灯光
+            const grad = ctx.createRadialGradient(cx, cy, 5, cx, cy, 30);
+            grad.addColorStop(0, 'white');
+            grad.addColorStop(0.2, color);
+            grad.addColorStop(1, 'transparent');
+            ctx.fillStyle = grad;
+            ctx.beginPath(); ctx.arc(cx, cy, 30, 0, Math.PI*2); ctx.fill();
+        }
+        else if (type === 'box') { // 礼物盒
+            ctx.fillStyle = color;
+            ctx.fillRect(10, 10, 44, 44);
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 4;
+            ctx.strokeRect(10, 10, 44, 44);
+            ctx.beginPath(); ctx.moveTo(32, 10); ctx.lineTo(32, 54); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(10, 32); ctx.lineTo(54, 32); ctx.stroke();
+        }
+
+        const tex = new THREE.Texture(canvas);
+        tex.needsUpdate = true;
+        return tex;
+    }
+
+    // --- 2. 场景搭建 ---
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x000000, 0.002);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 1000);
+    camera.position.set(0, 20, 100);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    container.appendChild(renderer.domElement);
+
+    // --- 3. 漫天星辰背景 ---
+    const starsGeo = new THREE.BufferGeometry();
+    const starPos = [];
+    for(let i=0; i<2000; i++) {
+        const x = (Math.random() - 0.5) * 800;
+        const y = (Math.random() - 0.5) * 800;
+        const z = (Math.random() - 0.5) * 800;
+        starPos.push(x,y,z);
+    }
+    starsGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+    const starsMat = new THREE.PointsMaterial({color: 0xffffff, size: 0.8, transparent: true, opacity: 0.8});
+    const starField = new THREE.Points(starsGeo, starsMat);
+    scene.add(starField);
+
+    // --- 4. 盛装圣诞树 (Group) ---
+    const treeGroup = new THREE.Group();
+    scene.add(treeGroup);
+
+    // 材质缓存
+    const matLight = new THREE.SpriteMaterial({ map: drawTexture('circle', '#ffffaa'), blending: THREE.AdditiveBlending });
+    const matApple = new THREE.SpriteMaterial({ map: drawTexture('circle', '#ff0000') });
+    const matLeaf = new THREE.SpriteMaterial({ map: drawTexture('circle', '#00ff44'), opacity: 0.6 });
+    const matGift = new THREE.SpriteMaterial({ map: drawTexture('box', '#00aaff') });
+    
+    // 树顶大星星
+    const topStarMat = new THREE.SpriteMaterial({ map: drawTexture('star', '#ffff00'), blending: THREE.AdditiveBlending });
+    const topStar = new THREE.Sprite(topStarMat);
+    topStar.scale.set(15, 15, 1);
+    topStar.position.set(0, 85, 0);
+    treeGroup.add(topStar);
+
+    // 树体填充
+    const items = [];
+    const count = 1500;
+    for (let i = 0; i < count; i++) {
+        const h = 160;
+        const y = Math.random() * h - h/2; // -80 to 80
+        const rRatio = (1 - (y + h/2) / h); // 底部宽顶部尖
+        const maxR = rRatio * 50;
+        const r = Math.sqrt(Math.random()) * maxR; // 内部填充
+        const theta = Math.random() * Math.PI * 2 * 12 + y * 0.1;
+
+        const x = Math.cos(theta) * r;
+        const z = Math.sin(theta) * r;
+
+        let sprite;
+        const rand = Math.random();
+        
+        // 分配类型：大部分是树叶，少部分是装饰
+        if (rand > 0.95) { // 礼物 (5%)
+            sprite = new THREE.Sprite(matGift.clone());
+            sprite.material.color.setHSL(Math.random(), 0.8, 0.5); // 彩色礼物
+            sprite.scale.set(3,3,1);
+            sprite.userData = { type: 'gift', id: i }; // 可交互标记
+        } else if (rand > 0.9) { // 苹果 (5%)
+            sprite = new THREE.Sprite(matApple);
+            sprite.scale.set(2.5,2.5,1);
+        } else if (rand > 0.75) { // 灯光 (15%)
+            sprite = new THREE.Sprite(matLight);
+            sprite.scale.set(2,2,1);
+        } else { // 树叶 (75%)
+            sprite = new THREE.Sprite(matLeaf);
+            sprite.scale.set(1.5,1.5,1);
+        }
+
+        sprite.position.set(x, y, z);
+        sprite.userData.basePos = new THREE.Vector3(x,y,z);
+        sprite.userData.phase = Math.random() * Math.PI * 2;
+        
+        treeGroup.add(sprite);
+        items.push(sprite);
+    }
+
+    // --- 5. 照片展示框 ---
+    // 这里使用占位颜色，如果网络好可以替换为 TextureLoader 加载图片
+    const photoFrame = new THREE.Group();
+    const planeGeo = new THREE.PlaneGeometry(30, 40);
+    const planeMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+    const photoMesh = new THREE.Mesh(planeGeo, planeMat);
+    
+    // 边框
+    const borderGeo = new THREE.EdgesGeometry(planeGeo);
+    const borderMat = new THREE.LineBasicMaterial({ color: 0xffd700, linewidth: 4 });
+    const borderMesh = new THREE.LineSegments(borderGeo, borderMat);
+    
+    photoFrame.add(photoMesh);
+    photoFrame.add(borderMesh);
+    photoFrame.visible = false;
+    scene.add(photoFrame);
+    
+    // 照片纹理加载器
+    const textureLoader = new THREE.TextureLoader();
+    const photoUrls = [
+        './photo/black-pig.png','./photo/black-white-pig.png','./photo/crystal-pig.png','./photo/crystal-pig.png','./photo/demon-pig.png',
+        './photo/doll-pig.png','./photo/explosive-pig.png','./photo/heaven-pig.png','./photo/magic-pig.png','./photo/mechanical-pig.png',
+        './photo/pig-ball.png','./photo/pig-cat.png','./photo/pig-human.png','./photo/pig-stamp.png','./photo/pig.png',
+        './photo/pig.png','./photo/skeleton-pig.png','./photo/snow-pig.png','./photo/soul-pig.png','./photo/wild-boar.png',
+        './photo/zhuge-liang.png','./photo/zombie-pig.png', './photo/1.jpg','./photo/2.jpg','./photo/3.jpg','./photo/4.jpg','./photo/5.jpg','./photo/6.jpg','./photo/7.jpg'
+    ]; 
+    let currentPhotoIdx = 0;
+
+    // --- 6. 交互逻辑 (核心) ---
+    // 我们定义一个 "Cursor" (光标)，它可以被鼠标控制，也可以被手势控制
+    const cursor = new THREE.Vector2(-999, -999); // 归一化坐标 (-1 to +1)
+    const cursor3D = new THREE.Mesh(
+        new THREE.RingGeometry(2, 2.5, 32),
+        new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.8 })
+    );
+    scene.add(cursor3D);
+
+    const raycaster = new THREE.Raycaster();
+    let isClicking = false; // 是否处于"抓取"状态
+    let grabbedItem = null; // 当前抓住了什么
+    let controlMode = 'mouse'; // 'mouse' or 'hand'
+
+    // 鼠标事件 (保底方案)
+    document.addEventListener('mousemove', (e) => {
+        if (controlMode === 'mouse') {
+            cursor.x = (e.clientX / window.innerWidth) * 2 - 1;
+            cursor.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        }
+    });
+    document.addEventListener('mousedown', () => { if(controlMode==='mouse') isClicking = true; });
+    document.addEventListener('mouseup', () => { if(controlMode==='mouse') isClicking = false; });
+
+    // 动画循环
+    function animate() {
+        requestAnimationFrame(animate);
+        const time = Date.now() * 0.001;
+
+        // 星空闪烁
+        starField.rotation.y += 0.0005;
+
+        // 树的动态
+        treeGroup.rotation.y += 0.002;
+        topStar.scale.setScalar(15 + Math.sin(time*3)*2); // 树顶星星呼吸
+
+        // 更新 3D 光标位置
+        raycaster.setFromCamera(cursor, camera);
+        const rayDir = raycaster.ray.direction.clone().normalize();
+        const targetPos = camera.position.clone().add(rayDir.multiplyScalar(90)); // 投射到前方90单位
+        cursor3D.position.lerp(targetPos, 0.2);
+        
+        // 颜色反馈
+        cursor3D.material.color.set(isClicking ? 0xff00ff : 0x00ffff);
+        cursor3D.scale.setScalar(isClicking ? 0.5 : 1);
+
+        // 抓取逻辑
+        if (isClicking) {
+            if (!photoFrame.visible) {
+                // 如果没显示照片，就尝试抓礼物
+                const intersects = raycaster.intersectObjects(treeGroup.children);
+                for (let i = 0; i < intersects.length; i++) {
+                    const obj = intersects[i].object;
+                    if (obj.userData.type === 'gift') {
+                        // 抓住礼物！显示照片
+                        photoFrame.visible = true;
+                        photoFrame.position.copy(obj.getWorldPosition(new THREE.Vector3()));
+                        photoFrame.scale.set(0,0,0);
+                        
+                        // 切换图片
+                        const url = photoUrls[currentPhotoIdx % photoUrls.length];
+                        textureLoader.load(url, (tex)=>{ photoMesh.material.map = tex; photoMesh.material.needsUpdate=true; });
+                        currentPhotoIdx++;
+                        break; // 只抓一个
+                    }
+                }
+            } else {
+                // 如果已经显示照片，让照片跟随光标
+                photoFrame.position.lerp(cursor3D.position, 0.1);
+                photoFrame.lookAt(camera.position);
+                photoFrame.scale.lerp(new THREE.Vector3(1,1,1), 0.1);
+            }
+        } else {
+            // 松开手，照片消失
+            if (photoFrame.visible) {
+                photoFrame.scale.lerp(new THREE.Vector3(0,0,0), 0.2);
+                if (photoFrame.scale.x < 0.05) photoFrame.visible = false;
+            }
+        }
+
+        renderer.render(scene, camera);
+    }
+    animate();
+
+    // --- 7. 手势识别加载 (尝试加载，失败也不影响) ---
+    const loadingEl = document.getElementById('loading');
+    const statusEl = document.getElementById('status');
+    const videoEl = document.getElementsByClassName('input_video')[0];
+
+    // 3秒后如果没有检测到手，就默认用户在用鼠标，隐藏加载条
+    setTimeout(() => {
+        if(loadingEl.style.opacity !== '0') {
+            loadingEl.style.opacity = '0';
+            statusEl.innerText = "✨ 正在使用鼠标/触控模式 (手势加载超时)";
+        }
+    }, 4000);
+
+    function onResults(results) {
+        // 只要成功一次，就切换为手势模式
+        if (controlMode !== 'hand') {
+            controlMode = 'hand';
+            loadingEl.style.opacity = '0';
+            videoEl.style.display = 'block'; // 显示摄像头画面
+            statusEl.innerText = "🙌 手势模式已激活：捏合抓取";
+        }
+
+        if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+            const lm = results.multiHandLandmarks[0];
+            
+            // 更新光标 (食指位置)
+            cursor.x = (1 - lm[8].x) * 2 - 1;
+            cursor.y = -lm[8].y * 2 + 1;
+
+            // 捏合检测
+            const d = Math.sqrt(Math.pow(lm[8].x - lm[4].x, 2) + Math.pow(lm[8].y - lm[4].y, 2));
+            isClicking = (d < 0.08); // 阈值
+        } else {
+            isClicking = false;
+        }
+    }
+
+    try {
+        const hands = new Hands({
+            locateFile: (file) => `https://npm.elemecdn.com/@mediapipe/hands/${file}`
+        });
+        hands.setOptions({
+            maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+        
+        const cameraUtils = new Camera(videoEl, {
+            onFrame: async () => { await hands.send({image: videoEl}); },
+            width: 640, height: 480
+        });
+        cameraUtils.start();
+    } catch (e) {
+        console.log("手势库加载失败，保持鼠标模式");
+    }
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+</script>
+</body>
+</html>
